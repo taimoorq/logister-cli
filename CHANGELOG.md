@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.4.0 - 2026-12-17
+
+- Add a supported library entry point. `import { createReader, READ_OPERATIONS } from "logister-cli"` lets other Logister tools perform the read operations with the same saved login, capability checks, input validation, and default redaction as the commands. The reader never returns the access token and never writes to stdout or stderr.
+- Add an `exports` map to the package. Importing an internal file by path, such as `logister-cli/src/api/client.js`, now fails. Those paths were never documented or supported. The `logister` command is unchanged.
+- Check the packed tarball's library import in the pack smoke test.
+
 ## v1.3.0 - 2026-10-23
 
 - Stop redacting bare `key` fields, so `metrics catalog`, `metrics query`, and Insights show metric keys under default redaction. A `key` field stays sensitive with a secret-ish qualifier such as `api_key`, `private_key`, `secret_key`, `access_key`, or `x-api-key`.

@@ -67,7 +67,7 @@ test("version/update public runtime ignores config and credentials while validat
       LOGISTER_CONFIG: "/malformed/or/private/config.json"
     }),
     {
-      version: "1.3.0", format: "json", timeoutMs: 1000, retries: 1,
+      version: "1.4.0", format: "json", timeoutMs: 1000, retries: 1,
       host: "", token: "", allowInsecureHttp: false, legacyCredentialPending: false
     }
   );

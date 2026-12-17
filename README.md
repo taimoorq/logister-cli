@@ -509,6 +509,44 @@ package-manager manifest versions.
 The full versioning and package-manager integration policy lives in
 [docs/versioning.md](docs/versioning.md).
 
+## Use the CLI as a library (1.4.0+)
+
+Other Logister tools can read telemetry with the same saved login, server
+checks, input validation, and redaction as the commands:
+
+```js
+import { createReader, READ_OPERATIONS } from "logister-cli";
+
+const reader = await createReader({ client: { name: "my-tool", version: "1.0.0" } });
+const page = await reader.read("issues", "list", { options: { status: "unresolved", limit: 10 } });
+const issue = await reader.read("issues", "show", { id: page.items[0].uuid });
+```
+
+- `createReader` takes the host, project, and credential from its `host`,
+  `project`, and `profile` arguments, then the `LOGISTER_*` environment
+  variables, then the profile saved by `logister auth login`. `client` is
+  required and is sent in the `User-Agent` header.
+- `reader.read(resource, operation, { id, options })` performs one read.
+  `READ_OPERATIONS` lists each resource and operation, the server capability it
+  needs, its identifier, and its option names. Option names are the camelCase
+  form of the command flags, such as `traceId` for `--trace-id`.
+- List operations return one page. Pass the previous `next_cursor` as
+  `options.cursor` to continue. `tail`, `--all`, and `--follow` are not
+  available.
+- Results are always redacted. There is no equivalent of `--no-redact`.
+- The reader never returns the access token and never writes to stdout or
+  stderr, so it is safe in a process that uses stdout as a protocol channel.
+- `reader.capabilities()` returns the validated server capability map, and
+  `reader.session()` returns the token's scopes, expiry, and accessible projects.
+- Errors carry the `exitCode` the matching command would exit with: `2` for an
+  invalid request, `3` for a missing or rejected credential, `4` when the server
+  does not support the operation, and `1` otherwise. API failures also carry
+  `status`, `code`, `requiredScopes`, and `retryAfter` (milliseconds).
+
+This entry point is the package's only export. Files under `src/` are internal:
+importing one by path, such as `logister-cli/src/api/client.js`, fails. The
+compatibility policy is in [docs/versioning.md](docs/versioning.md#library-surface).
+
 ## Follow an event across connected projects (1.2.0+)
 
 ```sh
