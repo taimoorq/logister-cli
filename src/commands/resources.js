@@ -111,20 +111,41 @@ const RESOURCE_ENDPOINTS = {
   }
 };
 
-export async function runResourceCommand(resource, args, context) {
-  const invocation = context.invocation || validateInvocation({ command: resource, args, options: context.parsed.options });
-  const { subcommand, id } = invocation;
-  const options = context.parsed.options;
+// Every read resource and subcommand that maps to one API request.
+export const READ_ENDPOINTS = Object.freeze(
+  Object.fromEntries(Object.entries(RESOURCE_ENDPOINTS).map(([resource, subcommands]) => [resource, Object.freeze(Object.keys(subcommands))]))
+);
 
-  if (needsProject(resource) && !projectIdentifier(options, context.runtime)) {
+// The API request a validated read invocation makes, and the server feature it
+// needs. Shared by the CLI commands and the library reader so both build the
+// same path and query.
+export function resourceRequest(resource, { subcommand, id }, { options, runtime }) {
+  if (needsProject(resource) && !projectIdentifier(options, runtime)) {
     usageError("Missing project. Pass --project <uuid-or-slug>, set LOGISTER_PROJECT, or save a project in your profile.");
   }
 
-  await ensureFeature(context, featureFor(resource, subcommand));
-
   const handler = RESOURCE_ENDPOINTS[resource]?.[subcommand];
   if (!handler) usageError(`Unknown ${resource} subcommand: ${subcommand}`);
-  const [path, query] = handler({ id, options, runtime: context.runtime });
+  const [path, query] = handler({ id, options, runtime });
+  return { path, query, feature: featureFor(resource, subcommand) };
+}
+
+export function resourceNeedsProject(resource) {
+  return needsProject(resource);
+}
+
+export function resourceFeature(resource, subcommand) {
+  return featureFor(resource, subcommand);
+}
+
+export async function runResourceCommand(resource, args, context) {
+  const invocation = context.invocation || validateInvocation({ command: resource, args, options: context.parsed.options });
+  const { subcommand } = invocation;
+  const options = context.parsed.options;
+
+  const { path, query, feature } = resourceRequest(resource, invocation, { options, runtime: context.runtime });
+  await ensureFeature(context, feature);
+
   const columns = subcommand === "correlations" ? ["project_name", "type", "operation", "http_status_code", "status", "duration_ms", "duration_scope", "evidence", "environment", "release", "occurred_at"] : columnsFor(resource);
 
   if (["events", "logs"].includes(resource) && subcommand === "tail" && options.follow) {

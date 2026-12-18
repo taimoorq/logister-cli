@@ -31,6 +31,10 @@ This repository is intended to become public. Treat every file as publishable.
 - Redaction is on by default; `--no-redact` should remain explicit.
 - Commands should fail with actionable messages when a self-hosted server is
   older than the CLI.
+- `src/library.js` is the package's only export and the supported library API.
+  It must stay read-only, always redact, never return the access token, and
+  never write to stdout or stderr. Changing its exports, reader fields, or the
+  `READ_OPERATIONS` table is a SemVer decision; see `docs/versioning.md`.
 
 ## Verification
 

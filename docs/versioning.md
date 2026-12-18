@@ -54,6 +54,24 @@ the tag commit is reachable from it. This prevents publishing an unmerged
 pull-request or side-branch commit without spuriously rejecting a valid tag when
 `main` advances before the release workflow starts.
 
+## Library Surface
+
+The package's `exports` map is the supported library API. It exposes one entry
+point, `logister-cli`, with `createReader` and `READ_OPERATIONS`. Everything
+else under `src/` is internal and can change in any release.
+
+The library follows the same SemVer policy as the commands:
+
+- Patch: fixes that keep every export, reader field, operation, and option.
+- Minor: new exports, reader fields, operations, or options.
+- Major: a removed or renamed export, reader field, operation, or option; a
+  changed error `exitCode` meaning; or a reader that returns unredacted data or
+  the access token.
+
+A new read command becomes a new `READ_OPERATIONS` entry automatically.
+`test/library.test.js` pins the table, so adding or removing an entry is a
+reviewed change.
+
 ## Package-Manager Integration
 
 `logister update --check` reports the detected install source and prints the

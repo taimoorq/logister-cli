@@ -44,6 +44,17 @@ try {
   if (doctorPayload.server?.server !== "logister" || doctorPayload.cli?.version !== packageJson.version) {
     throw new Error("packed CLI doctor smoke failed");
   }
+  // The library entry point must resolve from the installed package, and
+  // internal files must not be importable by path.
+  const librarySmoke = [
+    "const library = await import('logister-cli');",
+    "if (typeof library.createReader !== 'function' || !Array.isArray(library.READ_OPERATIONS)) process.exit(1);",
+    "const internal = await import('logister-cli/src/api/client.js').then(() => 'importable', (error) => error.code);",
+    "if (internal !== 'ERR_PACKAGE_PATH_NOT_EXPORTED') process.exit(2);",
+    "process.stdout.write(String(library.READ_OPERATIONS.length));"
+  ].join("\n");
+  const libraryResult = await execFile(process.execPath, ["--input-type=module", "-e", librarySmoke], { cwd: installRoot });
+  if (!(Number(libraryResult.stdout) > 0)) throw new Error("packed CLI library smoke failed");
   process.stdout.write(`Packed tarball smoke passed for logister-cli@${packageJson.version}.\n`);
 } finally {
   if (fixture) await fixture.close();
