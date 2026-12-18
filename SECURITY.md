@@ -28,6 +28,13 @@ with exploit details, tokens, private telemetry, or customer payloads.
   Keychain prompt while the Keychain is unlocked. The Keychain keeps the token
   off disk in plaintext. It does not isolate the token from other software you
   run.
+- macOS: the token is sent to `/usr/bin/security` on stdin, not as a process
+  argument. After saving, the CLI reads the item back and removes the
+  config-file copy only when the Keychain returns the same token. If the value
+  differs, or the tool does not answer within 10 seconds, the CLI deletes what
+  the save left in the Keychain and keeps the token in the config file. A token
+  with spaces or non-ASCII characters, or longer than about 900 bytes, always
+  stays in the config file.
 - Linux, Windows, and macOS with Keychain unavailable or disabled
   (`LOGISTER_DISABLE_KEYCHAIN=1`): the token is stored in plaintext in the CLI
   config file (`~/.config/logister/config.json`, `XDG_CONFIG_HOME`, or

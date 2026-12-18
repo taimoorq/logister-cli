@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fix saving a token to the macOS Keychain. `security add-generic-password -w` does not read a piped value on current macOS: with a terminal it prompts and waits, and without one it stores an empty password and exits 0. The CLI took that as a successful save and removed the token from the config file, which lost the sign-in. The token now goes to `security -i` on stdin as hex, so it still never appears in process arguments.
+- Read the Keychain item back after every save. The config-file copy of a token is removed only when the Keychain returns the same token. Otherwise the CLI removes the empty or altered item the save left, keeps the token in the config file, and reports `config-file` token storage.
+- Stop a Keychain save that does not finish. Each `security` call made while saving has a 10 second limit, after which the process is killed and the save counts as failed.
+- Keep a token in the config file when it contains spaces or non-ASCII characters or is longer than about 900 bytes. Such a token cannot be compared exactly with what the Keychain returns. Tokens issued by Logister are not affected.
+
 ## v1.3.0 - 2026-10-23
 
 - Stop redacting bare `key` fields, so `metrics catalog`, `metrics query`, and Insights show metric keys under default redaction. A `key` field stays sensitive with a secret-ish qualifier such as `api_key`, `private_key`, `secret_key`, `access_key`, or `x-api-key`.
