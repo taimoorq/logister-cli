@@ -1,4 +1,4 @@
-source=https://raw.githubusercontent.com/taimoorq/logister/ce2534caa981e92c56eb0f6c81b0d61f438c3aef/docs/openapi.yaml
+source=https://raw.githubusercontent.com/taimoorq/logister/084a1542c961b4e7dbc28cdff2d0621e478b92ea/docs/openapi.yaml
 file=contracts/logister-openapi.yaml
 api_line=4.2
 sha256=8c4858340ccc6af987f7db21c579e8d1e738a9d3042004187628882ebfe7a3f7
