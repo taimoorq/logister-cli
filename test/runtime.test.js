@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { deleteProfileToken, loadPublicRuntime, loadRuntime, readConfig, saveProfileLogin } from "../src/config/runtime.js";
+import { credentialStoreOver, fakeSecurity, keychainAccount } from "./helpers/fake-security.js";
 
 test("runtime rejects invalid environment and persisted output formats", async () => {
   const temp = await mkdtemp(join(tmpdir(), "logister-runtime-"));
@@ -121,6 +122,123 @@ test("plaintext fallback token remains authoritative when replacing a stale secu
     assert.equal((await readConfig({ LOGISTER_CONFIG: configPath })).profiles.default.token, "new-fallback-token");
   } finally {
     await rm(temp, { recursive: true, force: true });
+  }
+});
+
+// Ways a Keychain write can go wrong; see test/helpers/fake-security.js.
+const UNCONFIRMED_KEYCHAIN_WRITES = ["empty", "garble", "fail", "hang", "empty-then-hang"];
+
+test("loadRuntime keeps the config-file token when the Keychain write is not confirmed", async () => {
+  for (const add of UNCONFIRMED_KEYCHAIN_WRITES) {
+    const temp = await mkdtemp(join(tmpdir(), "logister-runtime-unconfirmed-migration-"));
+    const env = { LOGISTER_CONFIG: join(temp, "config.json") };
+    await writeFile(env.LOGISTER_CONFIG, JSON.stringify({ profiles: { default: { host: "https://logister.example", token: "saved-config-token" } } }));
+    const fake = fakeSecurity({ add });
+    try {
+      const runtime = await loadRuntime({}, env, credentialStoreOver(fake));
+      assert.equal(runtime.token, "saved-config-token", add);
+      assert.equal(runtime.tokenSource, "config-file", add);
+      assert.equal((await readConfig(env)).profiles.default.token, "saved-config-token", add);
+      assert.equal(fake.spawnCalls.length, 1, add);
+      assert.equal(fake.items.size, 0, add);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  }
+});
+
+test("loadRuntime removes the config-file token only after the Keychain returns the same token", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "logister-runtime-confirmed-migration-"));
+  const env = { LOGISTER_CONFIG: join(temp, "config.json") };
+  await writeFile(env.LOGISTER_CONFIG, JSON.stringify({ profiles: { default: { host: "https://logister.example", token: "saved-config-token" } } }));
+  const fake = fakeSecurity();
+  try {
+    const runtime = await loadRuntime({}, env, credentialStoreOver(fake));
+    assert.equal(runtime.token, "saved-config-token");
+    assert.equal(runtime.tokenSource, "macos-keychain");
+    assert.equal(Object.hasOwn((await readConfig(env)).profiles.default, "token"), false);
+    assert.equal(fake.items.get(keychainAccount("default", "https://logister.example")), "saved-config-token");
+
+    const next = await loadRuntime({}, env, credentialStoreOver(fake));
+    assert.equal(next.token, "saved-config-token");
+    assert.equal(next.tokenSource, "macos-keychain");
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("saveProfileLogin keeps the token in the config file when the Keychain write is not confirmed", async () => {
+  for (const add of UNCONFIRMED_KEYCHAIN_WRITES) {
+    const temp = await mkdtemp(join(tmpdir(), "logister-runtime-unconfirmed-login-"));
+    const env = { LOGISTER_CONFIG: join(temp, "config.json") };
+    await writeFile(env.LOGISTER_CONFIG, JSON.stringify({ profiles: { default: { host: "https://logister.example" } } }));
+    const fake = fakeSecurity({ add });
+    fake.items.set(keychainAccount("default", "https://logister.example"), "earlier-token");
+    try {
+      const result = await saveProfileLogin(
+        "default",
+        { host: "https://logister.example", token: "new-login-token" },
+        env,
+        credentialStoreOver(fake)
+      );
+      assert.equal(result.tokenStore, "config-file", add);
+      assert.equal((await readConfig(env)).profiles.default.token, "new-login-token", add);
+      // Neither an empty item nor the replaced sign-in stays in the Keychain.
+      assert.equal(fake.items.size, 0, add);
+
+      const runtime = await loadRuntime({}, env, credentialStoreOver(fake));
+      assert.equal(runtime.token, "new-login-token", add);
+      assert.equal(runtime.tokenSource, "config-file", add);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  }
+});
+
+test("saveProfileLogin leaves the token out of the config file only after the Keychain returns the same token", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "logister-runtime-confirmed-login-"));
+  const env = { LOGISTER_CONFIG: join(temp, "config.json") };
+  const fake = fakeSecurity();
+  try {
+    const result = await saveProfileLogin(
+      "default",
+      { host: "https://logister.example", token: "new-login-token" },
+      env,
+      credentialStoreOver(fake)
+    );
+    assert.equal(result.tokenStore, "macos-keychain");
+    assert.equal(Object.hasOwn((await readConfig(env)).profiles.default, "token"), false);
+    assert.equal(fake.items.get(keychainAccount("default", "https://logister.example")), "new-login-token");
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("a login that neither store accepts leaves the earlier Keychain sign-in in place", async () => {
+  for (const add of ["fail", "hang"]) {
+    const temp = await mkdtemp(join(tmpdir(), "logister-runtime-login-double-failure-"));
+    const env = { LOGISTER_CONFIG: join(temp, "config.json") };
+    await writeFile(env.LOGISTER_CONFIG, JSON.stringify({ profiles: { default: { host: "https://logister.example" } } }));
+    const fake = fakeSecurity({ add });
+    fake.items.set(keychainAccount("default", "https://logister.example"), "earlier-token");
+    try {
+      await assert.rejects(
+        () => saveProfileLogin(
+          "default",
+          { host: "https://logister.example", token: "new-login-token" },
+          env,
+          credentialStoreOver(fake),
+          async () => { throw new Error("disk full"); }
+        ),
+        /disk full/,
+        add
+      );
+      const runtime = await loadRuntime({}, env, credentialStoreOver(fake));
+      assert.equal(runtime.token, "earlier-token", add);
+      assert.equal(runtime.tokenSource, "macos-keychain", add);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
   }
 });
 

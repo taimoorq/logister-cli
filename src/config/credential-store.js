@@ -5,6 +5,16 @@ import { promisify } from "node:util";
 const execFile = promisify(execFileCallback);
 const SERVICE = "logister-cli";
 const SECURITY_BINARY = "/usr/bin/security";
+// Longest time one `security` process may take while saving a token.
+const KEYCHAIN_WRITE_STEP_TIMEOUT_MS = 10_000;
+// `security -i` reads each command into a 4096-byte line and runs whatever does
+// not fit as a second command, so a command stays well inside one line.
+const MAX_SECURITY_COMMAND_CHARS = 2048;
+// Printable ASCII without spaces: `security find-generic-password -w` prints
+// such a value as it is, so it can be compared with the token exactly.
+const KEYCHAIN_TOKEN_PATTERN = /^[\x21-\x7E]+$/;
+// The account is written into the `security -i` command without quoting.
+const KEYCHAIN_ACCOUNT_PATTERN = /^[A-Za-z0-9_.:-]+$/;
 
 export async function readStoredToken(profileName, origin) {
   const keychain = await readMacosKeychain(profileName, origin);
@@ -13,6 +23,9 @@ export async function readStoredToken(profileName, origin) {
   return { token: "", source: "" };
 }
 
+// Returns the store's name only after the store has handed the same token
+// back. Callers delete their plaintext copy of the token on that answer, so an
+// unconfirmed write must return "".
 export async function writeStoredToken(profileName, origin, token) {
   if (await writeMacosKeychain(profileName, origin, token)) return "macos-keychain";
   return "";
@@ -56,38 +69,114 @@ async function writeMacosKeychain(profileName, origin, token) {
   return writeMacosKeychainToken(profileName, origin, token);
 }
 
-export async function writeMacosKeychainToken(profileName, origin, token, spawnImpl = spawn) {
-  const args = [
-    "add-generic-password",
-    "-a",
-    account(profileName, origin),
-    "-s",
-    SERVICE,
-    "-U",
-    "-w"
-  ];
+// Saves the token and resolves true only when the Keychain returns exactly
+// that token afterwards. `security add-generic-password -w` cannot be trusted
+// with a piped value: on current macOS it prompts on the terminal and waits
+// when there is one, and stores an empty password and exits 0 when there is
+// none. The command therefore goes to `security -i` on stdin with the value as
+// hex, which keeps the token out of the process arguments and needs no quoting,
+// and the result is judged by reading the item back, not by the exit status.
+//
+// A write that is not confirmed never leaves its own result behind: an empty,
+// altered, or unreadable item is deleted. A value that was already stored and
+// is still unchanged stays, so a failed update does not destroy the sign-in it
+// was meant to replace.
+export async function writeMacosKeychainToken(
+  profileName,
+  origin,
+  token,
+  { spawnImpl = spawn, execImpl = execFile, timeoutMs = KEYCHAIN_WRITE_STEP_TIMEOUT_MS } = {}
+) {
+  const accountName = account(profileName, origin);
+  const command = addPasswordCommand(accountName, token);
+  if (!command) return false;
 
+  const previous = await readKeychainItem(accountName, execImpl, timeoutMs);
+  if (previous.status === "failed") return false;
+  if (previous.status === "found" && previous.value === token) return true;
+
+  await runSecurityCommand(command, spawnImpl, timeoutMs);
+
+  const stored = await readKeychainItem(accountName, execImpl, timeoutMs);
+  if (stored.status === "found" && stored.value === token) return true;
+
+  const unchanged = stored.status === "found"
+    && previous.status === "found"
+    && previous.value !== ""
+    && stored.value === previous.value;
+  if (stored.status !== "not-found" && !unchanged) {
+    await deleteMacosKeychainAccount(accountName, execImpl, timeoutMs);
+  }
+  return false;
+}
+
+// Builds the `security -i` command, or "" when the token or account cannot be
+// sent on one unquoted line; the caller then treats the store as unavailable.
+function addPasswordCommand(accountName, token) {
+  if (typeof token !== "string" || !KEYCHAIN_TOKEN_PATTERN.test(token)) return "";
+  if (!KEYCHAIN_ACCOUNT_PATTERN.test(accountName)) return "";
+
+  const hex = Buffer.from(token, "latin1").toString("hex");
+  const command = `add-generic-password -a ${accountName} -s ${SERVICE} -U -X ${hex}`;
+  return command.length <= MAX_SECURITY_COMMAND_CHARS ? command : "";
+}
+
+// Runs one command through `security -i`. Settles when the process ends, and
+// kills it once `timeoutMs` has passed.
+function runSecurityCommand(command, spawnImpl, timeoutMs) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawnImpl(SECURITY_BINARY, args, { stdio: ["pipe", "ignore", "ignore"] });
+      child = spawnImpl(SECURITY_BINARY, ["-i"], { stdio: ["pipe", "ignore", "ignore"] });
     } catch {
-      resolve(false);
+      resolve();
       return;
     }
 
     let settled = false;
-    const finish = (result) => {
+    const finish = () => {
       if (settled) return;
       settled = true;
-      resolve(result);
+      clearTimeout(timer);
+      resolve();
     };
+    const abandon = () => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // The process has already gone.
+      }
+      finish();
+    };
+    const timer = setTimeout(abandon, timeoutMs);
 
-    child.once("error", () => finish(false));
-    child.once("close", (code) => finish(code === 0));
-    child.stdin.once("error", () => finish(false));
-    child.stdin.end(`${token}\n`);
+    child.on("error", finish);
+    child.once("close", finish);
+    try {
+      child.stdin.on("error", abandon);
+      child.stdin.end(`${command}\n`);
+    } catch {
+      abandon();
+    }
   });
+}
+
+// Reads the item during a write: "found" with the stored value, "not-found",
+// or "failed" when the Keychain gave no usable answer within `timeoutMs`.
+async function readKeychainItem(accountName, execImpl, timeoutMs) {
+  try {
+    const result = await execImpl(SECURITY_BINARY, [
+      "find-generic-password",
+      "-a",
+      accountName,
+      "-s",
+      SERVICE,
+      "-w"
+    ], { timeout: timeoutMs, killSignal: "SIGKILL" });
+    return { status: "found", value: String(result?.stdout ?? "").replace(/\n$/, "") };
+  } catch (error) {
+    return { status: keychainItemNotFound(error) ? "not-found" : "failed" };
+  }
 }
 
 async function deleteMacosKeychain(profileName, origin, { includeOrigin = true, includeLegacy = true } = {}) {
@@ -126,7 +215,7 @@ export async function inspectLegacyMacosKeychainItem(profileName, execImpl = exe
   }
 }
 
-async function deleteMacosKeychainAccount(accountName, execImpl = execFile) {
+async function deleteMacosKeychainAccount(accountName, execImpl = execFile, timeoutMs) {
   try {
     await execImpl(SECURITY_BINARY, [
       "delete-generic-password",
@@ -134,7 +223,7 @@ async function deleteMacosKeychainAccount(accountName, execImpl = execFile) {
       accountName,
       "-s",
       SERVICE
-    ]);
+    ], timeoutMs ? { timeout: timeoutMs, killSignal: "SIGKILL" } : {});
     return "deleted";
   } catch (error) {
     if (keychainItemNotFound(error)) return "not-found";
