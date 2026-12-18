@@ -1,4 +1,4 @@
-export const REVIEWED_API_LINE = "4.1";
+export const REVIEWED_API_LINE = "4.2";
 
 export const EXPECTED_CLI_OPERATIONS = Object.freeze([
   ["/api/v1/cli/capabilities", "get", "getCliCapabilities"],
