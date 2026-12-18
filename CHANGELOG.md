@@ -6,6 +6,10 @@
 - Add an `exports` map to the package. Importing an internal file by path, such as `logister-cli/src/api/client.js`, now fails. Those paths were never documented or supported. The `logister` command is unchanged.
 - Check the packed tarball's library import in the pack smoke test.
 - The library reader never changes a saved sign-in. It does not write to the credential store or rewrite the config file; a token saved in the config file is used where it is. The `logister` command still moves such a token into the secure store.
+- Fix saving a token to the macOS Keychain. `security add-generic-password -w` does not read a piped value on current macOS: with a terminal it prompts and waits, and without one it stores an empty password and exits 0. The CLI took that as a successful save and removed the token from the config file, which lost the sign-in. The token now goes to `security -i` on stdin as hex, so it still never appears in process arguments.
+- Read the Keychain item back after every save. The config-file copy of a token is removed only when the Keychain returns the same token. Otherwise the CLI removes the empty or altered item the save left, keeps the token in the config file, and reports `config-file` token storage.
+- Stop a Keychain save that does not finish. Each `security` call made while saving has a 10 second limit, after which the process is killed and the save counts as failed.
+- Keep a token in the config file when it contains spaces or non-ASCII characters or is longer than about 900 bytes. Such a token cannot be compared exactly with what the Keychain returns. Tokens issued by Logister are not affected.
 
 ## v1.3.0 - 2026-10-23
 

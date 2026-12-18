@@ -201,11 +201,12 @@ logister auth login --host https://logister.example.com --no-browser
 ```
 
 Saved macOS Keychain tokens are bound to both the profile and normalized server
-origin. When Keychain is unavailable, the profile stores a host-bound fallback
-token in `~/.config/logister/config.json`. Unix-like systems enforce mode
-`0600`; Windows relies on the current user's profile-directory ACLs, so keep a
-custom `LOGISTER_CONFIG` in a restrictive per-user location. Set
-`XDG_CONFIG_HOME` or `LOGISTER_CONFIG` to choose a different path.
+origin. When Keychain is unavailable, or does not return the same token after a
+save, the profile stores a host-bound fallback token in
+`~/.config/logister/config.json`. Unix-like systems enforce mode `0600`;
+Windows relies on the current user's profile-directory ACLs, so keep a custom
+`LOGISTER_CONFIG` in a restrictive per-user location. Set `XDG_CONFIG_HOME` or
+`LOGISTER_CONFIG` to choose a different path.
 
 Legacy profile-only Keychain entries do not record their server origin and are
 never activated automatically. `auth status` reports one as unbound; log in

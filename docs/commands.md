@@ -25,8 +25,9 @@ command reports `required_scopes`, log in again.
 Keychain tokens are bound to the profile and normalized server origin. When
 Keychain is unavailable, the host and token are changed together in the local
 config. Unix-like systems enforce mode `0600`; Windows relies on restrictive
-per-user directory ACLs and should not use a shared custom config path. A
-successful secure-store migration removes the plaintext fallback.
+per-user directory ACLs and should not use a shared custom config path. The
+plaintext fallback is removed only after the secure store returns the same
+token when read back.
 
 An old profile-only Keychain entry has no provable server origin, so `1.0.0`
 does not activate or migrate its secret. `auth status` reports it as unbound;
