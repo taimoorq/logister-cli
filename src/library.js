@@ -4,14 +4,32 @@
 //
 // The reader keeps the access token inside this module: callers get request
 // results, never the credential. Nothing here writes to stdout or stderr, so
-// it is safe inside a process that uses stdout as a protocol channel.
+// it is safe inside a process that uses stdout as a protocol channel. It also
+// never changes how the user is signed in: it does not write to the credential
+// store or the config file.
 import { capabilitiesFor, ensureFeature } from "./api/capabilities.js";
 import { ApiClient } from "./api/client.js";
 import { validateListEnvelope } from "./commands/pagination.js";
 import { READ_ENDPOINTS, resourceFeature, resourceNeedsProject, resourceRequest } from "./commands/resources.js";
 import { COMMAND_SPECS, validateInvocation } from "./commands/specs.js";
+import { legacyStoredTokenStatus, readStoredToken } from "./config/credential-store.js";
 import { loadRuntime } from "./config/runtime.js";
 import { redactSessionDiagnostics, redactValue } from "./redaction/redact.js";
+
+// The commands move a token saved in the config file into the secure store
+// when they load a profile, and then delete it from the file. A reader must
+// not: it runs inside other programs, often with no terminal, where that write
+// cannot be confirmed and a failed one would lose the sign-in. Reporting the
+// store as unavailable makes the runtime use the saved token where it is.
+function readOnlyCredentialStore(store = { readStoredToken, legacyStoredTokenStatus }) {
+  return {
+    readStoredToken: (profileName, origin) => store.readStoredToken(profileName, origin),
+    legacyStoredTokenStatus: store.legacyStoredTokenStatus
+      ? (profileName) => store.legacyStoredTokenStatus(profileName)
+      : undefined,
+    writeStoredToken: async () => ""
+  };
+}
 
 // Options that pick a server, a credential, or CLI output behavior. A read
 // request cannot set them; the reader is bound to one server and one profile.
@@ -73,7 +91,11 @@ export async function createReader({
   credentialStore
 } = {}) {
   const product = userAgentProduct(consumer);
-  const runtime = await loadRuntime(defined({ profile, host, project, timeoutMs, retries, allowInsecureHttp }), env, credentialStore);
+  const runtime = await loadRuntime(
+    defined({ profile, host, project, timeoutMs, retries, allowInsecureHttp }),
+    env,
+    readOnlyCredentialStore(credentialStore)
+  );
   const client = new ApiClient({
     host: runtime.host,
     token: runtime.token,

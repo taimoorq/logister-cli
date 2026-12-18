@@ -536,6 +536,9 @@ const issue = await reader.read("issues", "show", { id: page.items[0].uuid });
 - Results are always redacted. There is no equivalent of `--no-redact`.
 - The reader never returns the access token and never writes to stdout or
   stderr, so it is safe in a process that uses stdout as a protocol channel.
+- The reader never changes a saved sign-in. It does not write to the
+  credential store or the config file, so a token saved in the config file is
+  read where it is and not moved.
 - `reader.capabilities()` returns the validated server capability map, and
   `reader.session()` returns the token's scopes, expiry, and accessible projects.
 - Errors carry the `exitCode` the matching command would exit with: `2` for an

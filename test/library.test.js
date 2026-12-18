@@ -408,6 +408,39 @@ test("the reader writes nothing to stdout or stderr", async () => {
   }
 });
 
+test("the reader uses a token saved in the config file and leaves the sign-in as it found it", async () => {
+  const fixture = await logisterFixture({ fallback: { items: [], next_cursor: null } });
+  const temp = await mkdtemp(join(tmpdir(), "logister-library-plaintext-"));
+  try {
+    const env = { LOGISTER_CONFIG: join(temp, "config.json") };
+    const before = JSON.stringify({
+      defaultProfile: "default",
+      profiles: { default: { host: fixture.host, token: TOKEN, scopes: ["projects:read"] } }
+    });
+    await writeFile(env.LOGISTER_CONFIG, before);
+    const writes = [];
+    const credentialStore = {
+      ...memoryStore(),
+      async writeStoredToken(...args) {
+        writes.push(args);
+        return "memory";
+      }
+    };
+
+    const reader = await createReader({ client: CONSUMER, env, credentialStore });
+    assert.equal(reader.authenticated, true);
+    assert.equal(reader.credentialSource, "config-file");
+    await reader.read("projects", "list");
+    assert.equal(fixture.requests.at(-1).headers.authorization, `Bearer ${TOKEN}`);
+
+    assert.deepEqual(writes, [], "the reader must not write to the credential store");
+    assert.equal(await readFile(env.LOGISTER_CONFIG, "utf8"), before, "the reader must not rewrite the config file");
+  } finally {
+    await fixture.close();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
 async function withLogister({ routes, fallback, features, capabilities, project = "api", retries, readerOptions = {} }, callback) {
   const fixture = await logisterFixture({ routes, fallback, features, capabilities });
   const temp = await mkdtemp(join(tmpdir(), "logister-library-"));
